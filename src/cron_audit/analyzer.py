@@ -8,9 +8,7 @@ from typing import Any
 from cron_audit.parser import CrontabEntry, EnvSetting
 
 SEVERITY_RANK = {"high": 0, "medium": 1, "low": 2}
-DOWNLOAD_EXEC_RE = re.compile(
-    r"\b(?:curl|wget)\b[^|]*\|\s*(?:sudo\s+)?(?:\S*/)?(?:ba|z|da|k)?sh\b"
-)
+DOWNLOAD_EXEC_RE = re.compile(r"\b(?:curl|wget)\b[^|]*\|\s*(?:sudo\s+)?(?:\S*/)?(?:ba|z|da|k)?sh\b")
 ENCODED_RE = re.compile(r"\bbase64\b[^|;-]*(?:-d|--decode)|\bxxd\s+-r\b|\beval\s+")
 TEMP_EXEC_RE = re.compile(
     r"(?:^|[;&|]\s*)(?:sudo\s+)?(?:(?:/(?:usr)?/bin/)?(?:ba|z|da|k)?sh\s+|"
@@ -20,9 +18,8 @@ TEMP_EXEC_RE = re.compile(
 SENSITIVE_RE = re.compile(
     r"(/etc/(?:cron|sudoers|passwd|shadow|ld\.so\.preload)|authorized_keys|/root/\.ssh)"
 )
-WRITE_MARKER_RE = re.compile(
-    r"(?:>>?|\btee\b|\bsed\s+-i\b|\bcp\b|\bmv\b|\bchmod\b|\bchown\b)"
-)
+WRITE_MARKER_RE = re.compile(r"(?:>>?|\btee\b|\bsed\s+-i\b|\bcp\b|\bmv\b|\bchmod\b|\bchown\b)")
+TEMP_MARKERS = ("/tmp", "/var/tmp", "/dev/shm")
 UNSAFE_ENV = {"BASH_ENV", "LD_PRELOAD"}
 
 
