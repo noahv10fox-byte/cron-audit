@@ -139,6 +139,65 @@ def parse_text(text: str, source: str = "<stdin>", system: bool = False) -> Pars
     return parsed
 
 
+def looks_like_anacron(text: str) -> bool:
+    """Return True for the typical anacrontab layout: period delay job-id command."""
+
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or _ENV_RE.match(line):
+            continue
+        parts = line.split()
+        if len(parts) < 4:
+            return False
+        if not (parts[0].isdigit() and parts[1].isdigit()):
+            return False
+        return not _FIELD_RE.match(parts[2])
+    return False
+
+
+def parse_anacron(text: str, source: str = "<stdin>") -> ParsedCron:
+    """Parse an anacrontab file (period delay job-id command)."""
+
+    parsed = ParsedCron(system=True)
+    for number, raw_line in enumerate(text.splitlines(), start=1):
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        env_match = _ENV_RE.match(line)
+        if env_match is not None:
+            parsed.env.append(
+                EnvSetting(
+                    source=source,
+                    line=number,
+                    name=env_match.group(1),
+                    value=_clean_value(env_match.group(2)),
+                )
+            )
+            continue
+        pieces = line.split(None, 3)
+        if (
+            len(pieces) < 4
+            or not pieces[0].isdigit()
+            or not pieces[1].isdigit()
+            or not pieces[2]
+            or not pieces[3].strip()
+        ):
+            parsed.malformed_lines.append((source, number, line[:200]))
+            continue
+        period, delay, job_id, command = pieces
+        parsed.entries.append(
+            CrontabEntry(
+                source=source,
+                line=number,
+                schedule=f"anacron:{period}/{delay}/{job_id}",
+                user="root",
+                command=command.strip(),
+                is_system=True,
+            )
+        )
+    return parsed
+
+
 def merge(parsed: ParsedCron, other: ParsedCron) -> None:
     """Append entries, env settings and malformed lines from another file."""
 

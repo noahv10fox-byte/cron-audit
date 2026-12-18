@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import json
 import sys
 from collections.abc import Sequence
 from pathlib import Path
@@ -11,33 +10,30 @@ from typing import Any
 
 from cron_audit import __version__
 from cron_audit.analyzer import analyze
-from cron_audit.parser import ParsedCron, merge, parse_text
+from cron_audit.gate import add_common_arguments, finish_output
+from cron_audit.parser import ParsedCron, looks_like_anacron, merge, parse_anacron, parse_text
+
+PROG = "cron-audit"
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="cron-audit",
-        description="Audit crontab files for suspicious commands, paths, and schedules.",
+        prog=PROG,
+        description="Audit crontab and anacrontab files for suspicious commands and schedules.",
     )
-    parser.add_argument("files", nargs="+", help="Cron files to audit.")
+    parser.add_argument("files", nargs="+", help="Cron or anacron files to audit.")
     parser.add_argument(
         "--system",
         action="store_true",
         help="Parse files in system crontab format with a user field before the command.",
     )
-    parser.add_argument("--json", action="store_true", help="Print machine-readable JSON.")
     parser.add_argument(
-        "--min-severity",
-        choices=("low", "medium", "high"),
-        default="low",
-        help="Only report findings at or above this severity (default: low).",
+        "--input-format",
+        choices=("auto", "cron", "anacron"),
+        default="auto",
+        help="Input format: cron/crontab or anacrontab (default: auto).",
     )
-    parser.add_argument(
-        "--fail-on-findings",
-        action="store_true",
-        help="Exit with status 1 when at least one finding is reported.",
-    )
-    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
+    add_common_arguments(parser, __version__, PROG)
     return parser
 
 
@@ -76,17 +72,21 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(f"warning: {raw_path}: {exc}", file=sys.stderr)
             continue
         scanned += 1
-        merge(parsed, parse_text(text, source=raw_path, system=args.system))
+        use_anacron = args.input_format == "anacron" or (
+            args.input_format == "auto" and not args.system and looks_like_anacron(text)
+        )
+        if use_anacron:
+            merge(parsed, parse_anacron(text, source=raw_path))
+        else:
+            merge(parsed, parse_text(text, source=raw_path, system=args.system))
     result = analyze(parsed.entries, parsed.env, min_severity=args.min_severity)
-    result["summary"]["files_scanned"] = scanned
     result["summary"]["malformed_lines"] = len(parsed.malformed_lines)
-    result["errors"] = errors
-    if args.json:
-        print(json.dumps(result, indent=2, ensure_ascii=False))
-    else:
-        print(render_text(result))
-    if scanned == 0 and errors:
-        return 2
-    if args.fail_on_findings and result["findings"]:
-        return 1
-    return 0
+    return finish_output(
+        result,
+        args,
+        PROG,
+        __version__,
+        render_text,
+        scanned=scanned,
+        errors=errors,
+    )

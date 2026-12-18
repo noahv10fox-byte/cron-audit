@@ -9,7 +9,19 @@ from cron_audit.parser import CrontabEntry, EnvSetting
 
 SEVERITY_RANK = {"high": 0, "medium": 1, "low": 2}
 DOWNLOAD_EXEC_RE = re.compile(r"\b(?:curl|wget)\b[^|]*\|\s*(?:sudo\s+)?(?:\S*/)?(?:ba|z|da|k)?sh\b")
-ENCODED_RE = re.compile(r"\bbase64\b[^|;-]*(?:-d|--decode)|\bxxd\s+-r\b|\beval\s+")
+ENCODED_RE = re.compile(
+    r"\bbase64\b[^|;-]*(?:-d|--decode)|\bxxd\s+-r\b|\beval\s+|"
+    r"\bopenssl\s+enc\b[^|;&]*-d\b|\bperl\s+-e\b|"
+    r"printf\s+['\"][^'\"]*\\x[0-9a-fA-F]{2}"
+)
+REVERSE_SHELL_RE = re.compile(
+    r"/dev/(?:tcp|udp)/|(?:^|[\s;&|])(?:nc|ncat|netcat)\b[^|;&]*\s-e\s|"
+    r"(?:ba|z|da|k)?sh\s+-i\s+>&|\bsocat\b[^|;&]*\bexec:|\bmkfifo\b"
+)
+LOG_TAMPER_RE = re.compile(
+    r"(?:^|[;&|]\s*)(?:sudo\s+)?(?:rm|shred|truncate)\b[^|;&]*/var/log|"
+    r">\s*/var/log|:\s*>\s*/var/log|\bsed\s+-i\b[^|;&]*/var/log"
+)
 TEMP_EXEC_RE = re.compile(
     r"(?:^|[;&|]\s*)(?:sudo\s+)?(?:(?:/(?:usr)?/bin/)?(?:ba|z|da|k)?sh\s+|"
     r"(?:/(?:usr)?/bin/)?python[0-9.]*\s+|(?:/(?:usr)?/bin/)?perl\s+)?"
@@ -20,7 +32,7 @@ SENSITIVE_RE = re.compile(
 )
 WRITE_MARKER_RE = re.compile(r"(?:>>?|\btee\b|\bsed\s+-i\b|\bcp\b|\bmv\b|\bchmod\b|\bchown\b)")
 TEMP_MARKERS = ("/tmp", "/var/tmp", "/dev/shm")
-UNSAFE_ENV = {"BASH_ENV", "LD_PRELOAD"}
+UNSAFE_ENV = {"BASH_ENV", "ENV", "LD_LIBRARY_PATH", "LD_PRELOAD", "PYTHONSTARTUP"}
 
 
 def _entry_example(entry: CrontabEntry) -> str:
@@ -55,6 +67,12 @@ def analyze(
             hit("temp_script_execution", _entry_example(entry))
         if SENSITIVE_RE.search(command) and WRITE_MARKER_RE.search(command):
             hit("sensitive_path_write", _entry_example(entry))
+        if REVERSE_SHELL_RE.search(command):
+            hit("reverse_shell", _entry_example(entry))
+        if LOG_TAMPER_RE.search(command):
+            hit("log_tampering", _entry_example(entry))
+        if "$IFS" in command or "${IFS}" in command:
+            hit("ifs_obfuscation", _entry_example(entry))
         if entry.schedule == "* * * * *":
             hit("every_minute", _entry_example(entry))
         if entry.schedule == "@reboot":
@@ -72,6 +90,13 @@ def analyze(
             risky = True
         if risky:
             hit("untrusted_env", f"line {setting.line}: {setting.name}={setting.value}")
+        if name == "PATH" and setting.value.strip():
+            parts = setting.value.split(":")
+            if any(
+                part.strip() in {"", ".", ".."} or not part.strip().startswith("/")
+                for part in parts
+            ):
+                hit("relative_path", f"line {setting.line}: {setting.name}={setting.value}")
 
     meta = {
         "download_and_execute": ("high", "command downloads content and pipes it to a shell"),
@@ -85,6 +110,10 @@ def analyze(
         "every_minute": ("medium", "job runs every minute"),
         "reboot_entry": ("low", "job runs at every boot"),
         "root_schedule": ("low", "system cron job runs as root"),
+        "reverse_shell": ("high", "command opens a reverse shell or raw TCP channel"),
+        "log_tampering": ("high", "command removes, truncates, or edits files under /var/log"),
+        "ifs_obfuscation": ("medium", "command uses $IFS to hide argument boundaries"),
+        "relative_path": ("medium", "PATH contains an empty, dot, or relative component"),
     }
     threshold = SEVERITY_RANK.get(min_severity, 2)
     findings: list[dict[str, Any]] = []
