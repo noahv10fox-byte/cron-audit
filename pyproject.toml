@@ -4,14 +4,14 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "cron-audit"
-version = "0.2.0"
-description = "Offline audit of cron entries for download-and-execute chains, encoded payloads, sensitive path writes, untrusted environment and temp scripts."
+version = "0.3.0"
+description = "Offline audit of cron, anacron and systemd timer/service entries for download-and-execute chains, encoded payloads, sensitive writes, untrusted environment and persistence."
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
 license-files = ["LICENSE"]
 authors = [{ name = "Ciberespai Team" }]
-keywords = ["cron", "crontab", "persistence", "audit", "hardening", "security", "cli"]
+keywords = ["cron", "crontab", "systemd", "timers", "persistence", "audit", "hardening", "security", "cli", "sarif", "correlation", "ci"]
 classifiers = [
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.10",

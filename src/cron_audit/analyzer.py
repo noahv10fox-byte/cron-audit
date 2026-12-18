@@ -32,6 +32,15 @@ SENSITIVE_RE = re.compile(
 )
 WRITE_MARKER_RE = re.compile(r"(?:>>?|\btee\b|\bsed\s+-i\b|\bcp\b|\bmv\b|\bchmod\b|\bchown\b)")
 TEMP_MARKERS = ("/tmp", "/var/tmp", "/dev/shm")
+DOWNLOAD_TO_TEMP_RE = re.compile(
+    r"\b(?:curl|wget)\b[^|;&]*(?:\s-o\s*|-O\s+)[^|;&]*(?:/tmp/|/var/tmp/|/dev/shm/)"
+    r"|\b(?:curl|wget)\b[^|;&]*(?:/tmp/|/var/tmp/|/dev/shm/)"
+)
+HISTORY_TAMPER_RE = re.compile(
+    r"\bhistory\s+-c\b|\bunset\s+HISTFILE\b|\bHISTFILE=/dev/null\b|"
+    r"\brm\b[^|;&]*(?:\.bash_history|\.zsh_history|\.history)"
+)
+IMMUTABLE_RE = re.compile(r"\bchattr\s+\+i\b")
 UNSAFE_ENV = {"BASH_ENV", "ENV", "LD_LIBRARY_PATH", "LD_PRELOAD", "PYTHONSTARTUP"}
 
 
@@ -69,6 +78,12 @@ def analyze(
             hit("sensitive_path_write", _entry_example(entry))
         if REVERSE_SHELL_RE.search(command):
             hit("reverse_shell", _entry_example(entry))
+        if DOWNLOAD_TO_TEMP_RE.search(command):
+            hit("download_to_temp", _entry_example(entry))
+        if HISTORY_TAMPER_RE.search(command):
+            hit("history_tampering", _entry_example(entry))
+        if IMMUTABLE_RE.search(command):
+            hit("immutable_file_change", _entry_example(entry))
         if LOG_TAMPER_RE.search(command):
             hit("log_tampering", _entry_example(entry))
         if "$IFS" in command or "${IFS}" in command:
@@ -114,6 +129,9 @@ def analyze(
         "log_tampering": ("high", "command removes, truncates, or edits files under /var/log"),
         "ifs_obfuscation": ("medium", "command uses $IFS to hide argument boundaries"),
         "relative_path": ("medium", "PATH contains an empty, dot, or relative component"),
+        "download_to_temp": ("medium", "command downloads a file into a world-writable temp path"),
+        "history_tampering": ("medium", "command clears shell history or deletes history files"),
+        "immutable_file_change": ("medium", "command makes files immutable with chattr +i"),
     }
     threshold = SEVERITY_RANK.get(min_severity, 2)
     findings: list[dict[str, Any]] = []

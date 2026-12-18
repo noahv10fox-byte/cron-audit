@@ -10,8 +10,21 @@ from typing import Any
 
 from cron_audit import __version__
 from cron_audit.analyzer import analyze
-from cron_audit.gate import add_common_arguments, finish_output
-from cron_audit.parser import ParsedCron, looks_like_anacron, merge, parse_anacron, parse_text
+from cron_audit.gate import (
+    add_common_arguments,
+    finish_output,
+    load_config,
+    resolve_min_severity,
+)
+from cron_audit.parser import (
+    ParsedCron,
+    looks_like_anacron,
+    looks_like_systemd,
+    merge,
+    parse_anacron,
+    parse_systemd,
+    parse_text,
+)
 
 PROG = "cron-audit"
 
@@ -29,9 +42,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--input-format",
-        choices=("auto", "cron", "anacron"),
+        choices=("auto", "cron", "anacron", "systemd"),
         default="auto",
-        help="Input format: cron/crontab or anacrontab (default: auto).",
+        help="Input format: cron/crontab, anacrontab, or systemd timer/service (default: auto).",
     )
     add_common_arguments(parser, __version__, PROG)
     return parser
@@ -60,6 +73,12 @@ def render_text(result: dict[str, Any]) -> str:
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+    try:
+        config = load_config(args.config)
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    min_severity = resolve_min_severity(args, config)
     parsed = ParsedCron(system=args.system)
     errors: list[dict[str, str]] = []
     scanned = 0
@@ -75,11 +94,19 @@ def main(argv: Sequence[str] | None = None) -> int:
         use_anacron = args.input_format == "anacron" or (
             args.input_format == "auto" and not args.system and looks_like_anacron(text)
         )
-        if use_anacron:
+        use_systemd = args.input_format == "systemd" or (
+            args.input_format == "auto"
+            and not args.system
+            and not use_anacron
+            and looks_like_systemd(text)
+        )
+        if use_systemd:
+            merge(parsed, parse_systemd(text, source=raw_path))
+        elif use_anacron:
             merge(parsed, parse_anacron(text, source=raw_path))
         else:
             merge(parsed, parse_text(text, source=raw_path, system=args.system))
-    result = analyze(parsed.entries, parsed.env, min_severity=args.min_severity)
+    result = analyze(parsed.entries, parsed.env, min_severity=min_severity)
     result["summary"]["malformed_lines"] = len(parsed.malformed_lines)
     return finish_output(
         result,
@@ -89,4 +116,5 @@ def main(argv: Sequence[str] | None = None) -> int:
         render_text,
         scanned=scanned,
         errors=errors,
+        config=config,
     )

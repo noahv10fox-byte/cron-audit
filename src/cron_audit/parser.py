@@ -198,6 +198,81 @@ def parse_anacron(text: str, source: str = "<stdin>") -> ParsedCron:
     return parsed
 
 
+def looks_like_systemd(text: str) -> bool:
+    """Return True when text contains systemd Timer or Service sections."""
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if line.startswith(("[Timer]", "[Service]")):
+            return True
+    return False
+
+
+def parse_systemd(text: str, source: str = "<stdin>") -> ParsedCron:
+    """Parse systemd timer and service unit files for ExecStart and schedules."""
+
+    parsed = ParsedCron(system=True)
+    section = ""
+    user = ""
+    calendar = ""
+    on_boot = False
+    unit = source.rsplit("/", 1)[-1].removesuffix(".timer").removesuffix(".service")
+    for number, raw_line in enumerate(text.splitlines(), start=1):
+        line = raw_line.strip()
+        if not line or line.startswith(("#", ";")):
+            continue
+        if line.startswith("[") and line.endswith("]"):
+            section = line[1:-1].strip().lower()
+            continue
+        if "=" not in line:
+            parsed.malformed_lines.append((source, number, line[:200]))
+            continue
+        key, value = (part.strip() for part in line.split("=", 1))
+        key_lower = key.lower()
+        if section == "timer":
+            if key_lower in {"oncalendar", "onunitactivesec", "onbootsec"}:
+                if key_lower == "onbootsec":
+                    on_boot = True
+                elif value:
+                    calendar = value
+            elif key_lower == "unit" and value:
+                unit = value.removesuffix(".service")
+            continue
+        if section == "service":
+            if key_lower == "user" and value:
+                user = value
+            elif key_lower == "execstart" and value:
+                command = value.lstrip("-@+!").strip()
+                if not command:
+                    parsed.malformed_lines.append((source, number, line[:200]))
+                    continue
+                parsed.entries.append(
+                    CrontabEntry(
+                        source=source,
+                        line=number,
+                        schedule="systemd:service",
+                        user=user or "root",
+                        command=command,
+                        is_system=True,
+                    )
+                )
+            continue
+    if calendar or on_boot:
+        schedule = "@reboot" if on_boot else "systemd:" + calendar
+        if calendar and (":00" in calendar or "minutely" in calendar.lower()):
+            schedule = "* * * * *"
+        parsed.entries.append(
+            CrontabEntry(
+                source=source,
+                line=1,
+                schedule=schedule,
+                user=user or "root",
+                command=f"systemd timer for {unit}",
+                is_system=True,
+            )
+        )
+    return parsed
+
+
 def merge(parsed: ParsedCron, other: ParsedCron) -> None:
     """Append entries, env settings and malformed lines from another file."""
 
